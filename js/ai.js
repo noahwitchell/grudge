@@ -13,7 +13,7 @@ const K = {
 };
 const kind = p => K[G.PEOPLE[p].kind || 'you'];
 const foes = (S, t) => T[t].n.filter(n => S.owner[n] !== S.owner[t]);
-const threat = (S, t) => foes(S, t).reduce((a, n) => a + Math.max(0, S.armies[n] - 1), 0);
+const threat = (S, t) => foes(S, t).reduce((a, n) => a + (G.truceWith(S, S.owner[t], S.owner[n]) && S.truce.left > 1 ? 0 : Math.max(0, S.armies[n] - 1)), 0);
 
 // Walk outward from `a` with `army`, taking targets while the numbers allow. Returns the order and what is left.
 function sweep(S, a, army, set) {
@@ -36,9 +36,7 @@ function makePlan(S, p, extra) { // the one big thing to try this turn
       const s = g.v * Math.min(1, .55 + w.n * .06) - g.set.length * .35; if (s > bs) { bs = s; best = { from: a, set: g.set, path: w.path, why: g.why, r: g.r, q: g.q }; } } }
   return best;
 }
-// Under a truce Sable keeps off your land until you look easy.
-function shy(S, p, t) { const q = S.owner[t]; if (!G.truceWith(S, p, q)) return false; if (S.round <= S.truce.since) return true;
-  const w = G.armiesOf(S, YOU), m = G.armiesOf(S, p); return !(m > w * 1.35 || S.armies[t] <= 2 && S.round > S.truce.since + 1); }
+const shy = (S, p, t) => G.truceWith(S, p, S.owner[t]);
 const YOU = G.YOU;
 function value(S, p, a, b) {
   const k = kind(p), q = S.owner[b], n = S.armies[a], d = S.armies[b], o = odds(n, d).win, pl = S.plan; let v = S.took ? -1.2 + k.push : 3.2, need = k.need;
@@ -73,15 +71,15 @@ export function step(S) {
     return { e: 'place', p, ...G.place(S, useGate ? gate : spot, n) };
   }
   if (S.phase === 'attack') { const b = bestAttack(S, p); if (b) return { e: 'roll', ...G.roll(S, b[0], b[1]) }; G.endAttack(S); }
-  // fortify: the biggest idle stack goes to the gate that needs it
-  let from = -1, bn = 1; G.mine(S, p).forEach(t => { if (!foes(S, t).length && S.armies[t] > bn) { bn = S.armies[t]; from = t; } });
-  if (from >= 0) { let to = -1, bs = -1e9; G.reach(S, from).forEach(t => { if (!foes(S, t).length) return; const r = T[t].r, own = REG[r].t.filter(x => S.owner[x] === p).length / REG[r].t.length, s = threat(S, t) - S.armies[t] + own * 5; if (s > bs) { bs = s; to = t; } });
-    if (to >= 0) return { e: 'fort', p, ...G.fortify(S, from, to, S.armies[from] - 1) }; }
+  // fortify: every idle stack takes one step toward the front, and to the neediest gate once it is there
+  const own = G.mine(S, p), far = {}, q = own.filter(t => foes(S, t).length); q.forEach(t => { far[t] = 0; }); for (let i = 0; i < q.length; i++) G.friends(S, q[i]).forEach(n => { if (!(n in far)) { far[n] = far[q[i]] + 1; q.push(n); } });
+  const want = t => { const r = T[t].r, h = REG[r].t.filter(x => S.owner[x] === p).length / REG[r].t.length; return threat(S, t) - S.armies[t] + h * 5; };
+  for (const a of own) { const n = G.spare(S, a); if (!n || !far[a]) continue; const b = G.friends(S, a).filter(t => far[t] < far[a]).sort((x, y) => far[x] - far[y] || want(y) - want(x))[0]; if (b !== undefined) return { e: 'fort', p, ...G.fortify(S, a, b, n) }; }
   G.endTurn(S); return { e: 'end', p };
 }
 // Sable comes to you on her turn, before she places anything.
 export function wantsTruce(S) {
-  const p = 4; if (S.turn !== p || S.phase !== 'place' || S.truce || S.over || S.asked === S.round || S.round < 2 || !S.p[YOU].alive) return false;
+  const p = 4; if (S.turn !== p || S.phase !== 'place' || S.truce || S.over || S.asked === S.round || S.round < 2 || !S.p[YOU].alive || S.p.filter(x => x.alive).length < 3) return false;
   if (!G.mine(S, p).some(t => T[t].n.some(n => S.owner[n] === YOU))) return false;
   if (S.lastAsk && S.round - S.lastAsk < 4) return false; const leader = [0, 1, 2, 3, 4].sort((a, b) => G.armiesOf(S, b) - G.armiesOf(S, a))[0];
   return leader !== p && G.rnd(S) < .5;

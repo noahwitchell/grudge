@@ -121,8 +121,8 @@ export const tween = (ms, f) => new Promise(done => tw.push({ t0: performance.no
 const marches = [], dust = [];
 // straight there, or off one edge of the world and back on the other
 const route = (a, b) => { const l = laneOf(a, b), A = T[a].c, B = T[b].c; if (!WRAP.includes(l)) return [[A, B]]; const E = BW / 2 + .3, s = A[0] > 0 ? 1 : -1; return [[A, [s * E, A[1]]], [[-s * E, B[1]], B]]; };
-export function march(a, b, n, owner, ms) { const m = { a: T[a].c, b: T[b].c, n: Math.max(1, Math.min(5, Math.ceil(n / 3))), owner, k: 0, path: route(a, b) }; marches.push(m); return tween(ms, k => { m.k = k; }).then(() => { marches.splice(marches.indexOf(m), 1); dirty = true; }); }
-export function clash(a, b, ms) { st[a].shake = st[b].shake = 1; return tween(ms, k => { st[a].shake = st[b].shake = 1 - k; }); }
+export function march(a, b, n, owner, ms) { const m = { a: T[a].c, b: T[b].c, n: Math.max(1, Math.min(5, Math.ceil(n / 3))), owner, k: 0, path: route(a, b) }; marches.push(m); return tween(ms, k => { m.k = k; }).then(() => { const i = marches.indexOf(m); if (i >= 0) marches.splice(i, 1); dirty = true; }); }
+export function clash(a, b, ms) { const A = st[a], B = st[b]; A.shake = B.shake = 1; return tween(ms, k => { A.shake = B.shake = 1 - k; }); } // holds the lands themselves: the map can change mid-shake
 export function puff(t) { for (let i = 0; i < 12; i++) { const a = i / 12 * 6.28 + Math.random(), v = .4 + Math.random() * .5; dust.push({ x: T[t].c[0], z: T[t].c[1], vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: .5 + Math.random() * .7, k: 0 }); } while (dust.length > 80) dust.shift(); dirty = true; }
 let last = 0; export let moving = false;
 export function frame(now) {

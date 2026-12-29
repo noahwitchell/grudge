@@ -6,7 +6,7 @@ export const PEOPLE = [
   { name: 'Marta Voss', short: 'Voss', kind: 'grudge', about: 'Never forgets who hit her. Not this game, and not the last one.' },
   { name: 'Old Bram', short: 'Bram', kind: 'turtle', about: 'Picks a corner, builds a wall, and waits for everyone else to get tired.' },
   { name: 'Pim Fenwick', short: 'Pim', kind: 'vulture', about: 'Shows up wherever someone is already losing, mostly for their cards.' },
-  { name: 'Lady Sable', short: 'Sable', kind: 'snake', about: 'Offers lovely truces. Keeps them right up until it pays not to.' },
+  { name: 'Lady Sable', short: 'Sable', kind: 'snake', about: 'Offers lovely truces, and keeps them. Watch her the moment one runs out.' },
 ];
 export const NP = 5;
 export function rnd(S) { S.rs = S.rs + 0x6D2B79F5 | 0; let t = Math.imul(S.rs ^ S.rs >>> 15, 1 | S.rs); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
@@ -16,7 +16,7 @@ export const cashValue = n => n < 6 ? [4, 6, 8, 10, 12, 15][n] : 15 + (n - 5) * 
 export function newGame(seed, memory, map) {
   if (map) setWorld(map);
   const S = { v: 1, map: WORLD, rs: seed | 0, owner: Array(T.length).fill(0), armies: Array(T.length).fill(1), turn: 0, round: 1, phase: 'place', pool: 0, cashes: 0, took: false, move: null, over: null,
-    truce: null, betrayed: 0, playOn: false, plan: null, p: [], stats: [], tally: { took: Array(NP).fill(0), lost: Array(NP).fill(0), broke: 0 } };
+    truce: null, arrived: {}, playOn: false, plan: null, p: [], stats: [], tally: { took: Array(NP).fill(0), lost: Array(NP).fill(0) } };
   for (let i = 0; i < NP; i++) S.p.push({ cards: [], alive: true, out: 0, by: -1, grudge: Array(NP).fill(0) });
   if (memory) for (let i = 1; i < NP; i++) S.p[i].grudge[YOU] = memory[i]?.grudge || 0;
   const ids = shuffle(S, T.map((_, i) => i)); ids.forEach((t, k) => { S.owner[t] = k % NP; });
@@ -61,12 +61,12 @@ export function place(S, t, n) {
   if (S.phase !== 'place' || S.owner[t] !== S.turn || n < 1 || n > S.pool) return null;
   S.armies[t] += n; S.pool -= n; if (!S.pool && !mustCash(S)) S.phase = 'attack'; return { t, n };
 }
-export const canAttack = (S, a, b) => S.phase === 'attack' && !mustCash(S) && S.owner[a] === S.turn && S.owner[b] !== S.turn && S.armies[a] > 1 && T[a].n.includes(b);
+export const canAttack = (S, a, b) => S.phase === 'attack' && !mustCash(S) && S.owner[a] === S.turn && S.owner[b] !== S.turn && S.armies[a] > 1 && T[a].n.includes(b) && !truceWith(S, S.turn, S.owner[b]);
+// A truce binds both sides: no attacks either way until you have finished `left` more turns.
 export const truceWith = (S, p, q) => !!S.truce && ((p === YOU && q === S.truce.with) || (q === YOU && p === S.truce.with));
 export function roll(S, a, b) {
   if (!canAttack(S, a, b)) return null;
-  const p = S.turn, q = S.owner[b], ev = { a, b, p, q, broke: false, won: false, out: -1 };
-  if (truceWith(S, p, q)) { ev.broke = true; S.truce = null; if (p === YOU) S.p[q].grudge[YOU] += 8; else { S.betrayed++; S.tally.broke++; } }
+  const p = S.turn, q = S.owner[b], ev = { a, b, p, q, won: false, out: -1 };
   const die = () => 1 + (rnd(S) * 6 | 0), many = n => Array.from({ length: n }, die).sort((x, y) => y - x);
   ev.ad = many(Math.min(3, S.armies[a] - 1)); ev.dd = many(Math.min(2, S.armies[b])); ev.la = ev.ld = 0;
   for (let i = 0; i < Math.min(ev.ad.length, ev.dd.length); i++) ev.ad[i] > ev.dd[i] ? ev.ld++ : ev.la++;
@@ -76,7 +76,7 @@ export function roll(S, a, b) {
     if (p === YOU) S.tally.took[q]++; else if (q === YOU) S.tally.lost[p]++;
     const min = Math.min(ev.ad.length, S.armies[a] - 1); S.armies[a] -= min; S.armies[b] = min; // the dice that won it march in
     S.move = { from: a, to: b, min }; ev.held = holder(S, r) === p ? r : -1;
-    if (!mine(S, q).length) { ev.out = q; const x = S.p[q]; x.alive = false; x.out = S.round; x.by = p; S.p[p].cards.push(...x.cards); x.cards = []; if (S.truce && (q === S.truce.with || q === YOU)) S.truce = null; }
+    if (!mine(S, q).length) { ev.out = q; const x = S.p[q]; x.alive = false; x.out = S.round; x.by = p; S.p[p].cards.push(...x.cards); x.cards = []; if (S.truce && (q === S.truce.with || q === YOU || S.p.filter(x => x.alive).length < 3)) S.truce = null; }
     if (mine(S, p).length === T.length) finish(S, p, 'conquest');
     else if (q === YOU && ev.out === YOU) finish(S, -1, 'eliminated');
   }
@@ -85,23 +85,29 @@ export function roll(S, a, b) {
 export function occupy(S, n) { // extra armies following into the land just taken
   if (!S.move) return; const { from, to } = S.move; n = Math.max(0, Math.min(n, S.armies[from] - 1)); S.armies[from] -= n; S.armies[to] += n; S.move = null; return n;
 }
-export function reach(S, a) { const p = S.owner[a], s = new Set([a]), q = [a]; while (q.length) T[q.pop()].n.forEach(n => { if (S.owner[n] === p && !s.has(n)) { s.add(n); q.push(n); } }); s.delete(a); return s; }
-export function endAttack(S) { if (S.phase === 'attack' && !mustCash(S)) { S.move = null; S.phase = 'fortify'; } }
+// End-of-turn moves: as many as you like, one step each. Armies that have moved stay put, so nothing walks across the map.
+export const spare = (S, t) => Math.max(0, Math.min(S.armies[t] - 1, S.armies[t] - (S.arrived[t] || 0)));
+export const friends = (S, a) => T[a].n.filter(n => S.owner[n] === S.owner[a]);
+export function endAttack(S) { if (S.phase === 'attack' && !mustCash(S)) { S.move = null; S.arrived = {}; S.phase = 'fortify'; } }
 export function fortify(S, a, b, n) {
-  if (S.phase !== 'fortify' || S.owner[a] !== S.turn || n < 1 || n >= S.armies[a] || !reach(S, a).has(b)) return null;
-  S.armies[a] -= n; S.armies[b] += n; endTurn(S); return { a, b, n };
+  if (S.phase !== 'fortify' || S.owner[a] !== S.turn || n < 1 || n > spare(S, a) || !friends(S, a).includes(b)) return null;
+  S.armies[a] -= n; S.armies[b] += n; S.arrived[b] = (S.arrived[b] || 0) + n; return { a, b, n };
 }
+export function unfortify(S, m) { S.armies[m.a] += m.n; S.armies[m.b] -= m.n; S.arrived[m.b] -= m.n; } // newest first
 export function endTurn(S) {
   if (S.over) return; if (S.phase === 'attack') endAttack(S); if (S.phase !== 'fortify') return;
   if (S.took) draw(S, S.turn);
+  if (S.truce && S.turn === YOU && --S.truce.left < 1) S.truce = null;
   let i = S.order.indexOf(S.turn);
-  do { i++; if (i === NP) { i = 0; S.round++; record(S); S.p.forEach((x, k) => { x.grudge = x.grudge.map(g => g * (k === 1 ? .97 : .82)); }); if (S.truce && S.round > S.truce.until) S.truce = null; } } while (!S.p[S.order[i]].alive);
+  do { i++; if (i === NP) { i = 0; S.round++; record(S); S.p.forEach((x, k) => { x.grudge = x.grudge.map(g => g * (k === 1 ? .97 : .82)); }); } } while (!S.p[S.order[i]].alive);
   S.turn = S.order[i]; startTurn(S);
 }
 export function finish(S, who, how) { S.over = { who, how, round: S.round }; record(S); }
 // Rivals fold together once you plainly have it won.
 export const wouldSurrender = S => !S.over && !S.playOn && S.turn === YOU && S.phase === 'place' && mine(S, YOU).length >= T.length * .6 && armiesOf(S, YOU) > 1.25 * S.p.reduce((a, _, i) => a + (i ? armiesOf(S, i) : 0), 0);
-export function acceptTruce(S, who) { S.truce = { with: who, until: S.round + 3, since: S.round }; }
+export function acceptTruce(S, who) { S.truce = { with: who, left: 3 }; }
+// Games saved before 2026-12-29 kept truces by round and had no record of moved armies.
+export function modernize(S) { S.arrived ||= {}; if (S.truce && S.truce.left == null) S.truce.left = Math.max(1, Math.min(3, S.truce.until - S.round + 1)); return S; }
 
 // ---- memory across games
 export function remember(mem, S) {
